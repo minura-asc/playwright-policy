@@ -18,5 +18,40 @@ jobs:
 
       - run: npm ci
 
+      - name: Capture lint output as JSON
+        if: always()
+        run: npx eslint "tests/**/*.ts" "pages/**/*.ts" --format json --output-file lint-results.json || true
+
       - run: npx eslint tests/ pages/ --max-warnings=0
 
+      - name: Post violations as PR comment
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+
+            let body;
+            if (!fs.existsSync('lint-results.json')) {
+              body = 'Could not read lint results';
+            } else {
+              const results = JSON.parse(fs.readFileSync('lint-results.json', 'utf8'));
+
+              const violations = [];
+              for (const file of results) {
+                for (const msg of file.messages) {
+                  violations.push(`- **${msg.ruleId ?? 'unknown'}** (line ${msg.line}): ${msg.message}`);
+                }
+              }
+
+              body = violations.length > 0
+                ? `## Playwright Policy Violations\n\n${violations.join('\n')}`
+                : 'All policy checks passed';
+            }
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body,
+            });
